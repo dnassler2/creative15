@@ -343,6 +343,86 @@
             </div>
             <input id="offset-y-slider" type="range" min="-50" max="50" step="1" value="0" />
           </div>
+
+          <!-- Auto Source Transform Controls -->
+          <div class="pt-2 border-t border-white/10 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-medium text-neutral-300">Auto Transform</span>
+              <button
+                id="auto-transform-toggle"
+                type="button"
+                aria-pressed="false"
+                class="px-2.5 py-1 rounded-full text-[10px] font-semibold border transition-all bg-white/5 border-white/10 text-neutral-400 hover:text-white hover:bg-white/10"
+              >
+                Off
+              </button>
+            </div>
+
+            <div id="auto-transform-options" class="hidden space-y-2.5">
+              <!-- Evolution Mode: Blend (simultaneous) vs Solo (one at a time) -->
+              <div class="flex items-center justify-between gap-2">
+                <div id="auto-evolve-toggle" class="flex-1 grid grid-cols-2 gap-1 p-1 rounded-xl bg-white/5 border border-white/10">
+                  <button
+                    type="button"
+                    data-auto-evolve="blend"
+                    class="auto-evolve-btn px-2 py-1 rounded-lg text-[10px] font-medium transition-all bg-white/15 text-white shadow-sm"
+                    title="Move all enabled transforms simultaneously"
+                  >
+                    Blend
+                  </button>
+                  <button
+                    type="button"
+                    data-auto-evolve="solo"
+                    class="auto-evolve-btn px-2 py-1 rounded-lg text-[10px] font-medium transition-all text-neutral-400 hover:text-white"
+                    title="Apply only one enabled transform at a time"
+                  >
+                    One at a time
+                  </button>
+                </div>
+                <button
+                  id="auto-new-path-btn"
+                  type="button"
+                  class="px-2 py-1.5 rounded-xl bg-white/10 hover:bg-white/16 border border-white/10 text-[10px] font-medium text-neutral-200 transition-all shrink-0"
+                  title="Pick a new random direction and target"
+                >
+                  New path
+                </button>
+              </div>
+
+              <!-- Enabled Axes -->
+              <div class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/5 border border-white/10">
+                <button
+                  type="button"
+                  data-auto-axis="rot"
+                  class="auto-axis-btn px-2 py-1 rounded-lg text-[10px] font-medium transition-all bg-white/15 text-white shadow-sm"
+                >
+                  Rotation
+                </button>
+                <button
+                  type="button"
+                  data-auto-axis="x"
+                  class="auto-axis-btn px-2 py-1 rounded-lg text-[10px] font-medium transition-all bg-white/15 text-white shadow-sm"
+                >
+                  Offset X
+                </button>
+                <button
+                  type="button"
+                  data-auto-axis="y"
+                  class="auto-axis-btn px-2 py-1 rounded-lg text-[10px] font-medium transition-all bg-white/15 text-white shadow-sm"
+                >
+                  Offset Y
+                </button>
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between mb-1.5">
+                  <label for="auto-speed-slider" class="text-[11px] font-medium text-neutral-300">Auto Speed</label>
+                  <span id="auto-speed-val" class="text-[11px] font-mono text-neutral-100 bg-white/10 px-1.5 py-0.5 rounded">0.40x</span>
+                </div>
+                <input id="auto-speed-slider" type="range" min="0.05" max="2.0" step="0.05" value="0.4" />
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -568,6 +648,13 @@
         sourceOffsetX: 0,         // -0.5 to 0.5
         sourceOffsetY: 0,         // -0.5 to 0.5
         sourceRotation: 0,        // degrees -180 to 180
+        autoTransform: false,
+        autoEvolve: 'blend',      // 'blend' (simultaneous) | 'solo' (one at a time)
+        autoRot: true,
+        autoX: true,
+        autoY: true,
+        autoSpeed: 0.4,
+        autoSoloAxis: null,       // currently active axis in 'solo' mode: 'rot' | 'x' | 'y' | null
         shapeCount: 44,
         shapeScale: 1.0,
         segments: 12,
@@ -945,6 +1032,152 @@
       }
 
       /**
+       * Randomized trajectory engine for smooth, non-repeating auto transforms
+       */
+      let isUserDraggingSource = false;
+
+      const autoTracks = {
+        rot: { start: 0, target: 0, progress: 1, duration: 6 },
+        x:   { start: 0, target: 0, progress: 1, duration: 6 },
+        y:   { start: 0, target: 0, progress: 1, duration: 6 }
+      };
+
+      function wrapAngleDeg(deg) {
+        let a = ((deg + 180) % 360 + 360) % 360 - 180;
+        return a;
+      }
+
+      function easeInOutSine(t) {
+        return -(Math.cos(Math.PI * t) - 1) / 2;
+      }
+
+      function getEnabledAutoAxes() {
+        const axes = [];
+        if (state.autoRot) axes.push('rot');
+        if (state.autoX) axes.push('x');
+        if (state.autoY) axes.push('y');
+        return axes;
+      }
+
+      function startAutoLeg(axis) {
+        const track = autoTracks[axis];
+        if (axis === 'rot') {
+          track.start = state.sourceRotation;
+          const dir = Math.random() < 0.5 ? -1 : 1;
+          const delta = dir * randomRange(35, 165);
+          track.target = track.start + delta;
+          track.duration = randomRange(4.0, 8.5);
+        } else {
+          const current = axis === 'x' ? state.sourceOffsetX : state.sourceOffsetY;
+          track.start = current;
+          // Pick a random target meaningfully away from the current viewpoint
+          let nextTarget = randomRange(-0.45, 0.45);
+          for (let tries = 0; tries < 6 && Math.abs(nextTarget - current) < 0.16; tries++) {
+            nextTarget = randomRange(-0.45, 0.45);
+          }
+          track.target = nextTarget;
+          track.duration = randomRange(3.5, 7.5);
+        }
+        track.progress = 0;
+      }
+
+      function pickNextSoloAxis(excludeAxis = null) {
+        const enabled = getEnabledAutoAxes();
+        if (enabled.length === 0) {
+          state.autoSoloAxis = null;
+          return;
+        }
+        let pool = enabled;
+        if (enabled.length > 1 && excludeAxis) {
+          pool = enabled.filter((a) => a !== excludeAxis);
+        }
+        const chosen = pool[Math.floor(Math.random() * pool.length)];
+        state.autoSoloAxis = chosen;
+        startAutoLeg(chosen);
+      }
+
+      function resetAutoTrajectories(forceNewSolo = false) {
+        if (state.autoEvolve === 'solo') {
+          if (forceNewSolo || !state.autoSoloAxis || !getEnabledAutoAxes().includes(state.autoSoloAxis)) {
+            pickNextSoloAxis(state.autoSoloAxis);
+          } else {
+            startAutoLeg(state.autoSoloAxis);
+          }
+        } else {
+          state.autoSoloAxis = null;
+          getEnabledAutoAxes().forEach(startAutoLeg);
+        }
+        updateAutoAxisButtonStyles();
+      }
+
+      function updateAutoAxisButtonStyles() {
+        document.querySelectorAll('.auto-axis-btn').forEach((btn) => {
+          const axis = btn.dataset.autoAxis;
+          const enabled = axis === 'rot' ? state.autoRot : axis === 'x' ? state.autoX : state.autoY;
+          const isActiveSolo = state.autoTransform && state.autoEvolve === 'solo' && state.autoSoloAxis === axis;
+
+          if (isActiveSolo) {
+            btn.className = 'auto-axis-btn px-2 py-1 rounded-lg text-[10px] font-medium transition-all bg-amber-400/25 border border-amber-400/50 text-amber-100 shadow-sm';
+          } else if (enabled) {
+            btn.className = 'auto-axis-btn px-2 py-1 rounded-lg text-[10px] font-medium transition-all bg-white/15 border border-transparent text-white shadow-sm';
+          } else {
+            btn.className = 'auto-axis-btn px-2 py-1 rounded-lg text-[10px] font-medium transition-all border border-transparent text-neutral-400 hover:text-white';
+          }
+        });
+      }
+
+      function advanceAutoTrack(axis, dt, speed) {
+        const track = autoTracks[axis];
+        track.progress += (dt * speed) / Math.max(0.5, track.duration);
+        const clampedT = Math.min(track.progress, 1);
+        const eased = easeInOutSine(clampedT);
+        const value = track.start + (track.target - track.start) * eased;
+
+        if (axis === 'rot') {
+          state.sourceRotation = wrapAngleDeg(value);
+        } else if (axis === 'x') {
+          state.sourceOffsetX = clamp(value, -0.5, 0.5);
+        } else if (axis === 'y') {
+          state.sourceOffsetY = clamp(value, -0.5, 0.5);
+        }
+
+        return track.progress >= 1;
+      }
+
+      function updateAutoTransform(dt) {
+        if (!state.isPlaying || !state.autoTransform || isUserDraggingSource) return;
+
+        const enabled = getEnabledAutoAxes();
+        if (enabled.length === 0) return;
+
+        const speed = state.autoSpeed;
+
+        if (state.autoEvolve === 'solo') {
+          if (!state.autoSoloAxis || !enabled.includes(state.autoSoloAxis)) {
+            pickNextSoloAxis();
+            updateAutoAxisButtonStyles();
+          }
+          const done = advanceAutoTrack(state.autoSoloAxis, dt, speed);
+          if (done) {
+            pickNextSoloAxis(state.autoSoloAxis);
+            updateAutoAxisButtonStyles();
+          }
+        } else {
+          enabled.forEach((axis) => {
+            if (autoTracks[axis].progress >= 1) {
+              startAutoLeg(axis);
+            }
+            const done = advanceAutoTrack(axis, dt, speed);
+            if (done) {
+              startAutoLeg(axis);
+            }
+          });
+        }
+
+        syncSourceTransformUI();
+      }
+
+      /**
        * Main animation loop
        */
       function animate(timestamp) {
@@ -957,6 +1190,7 @@
           state.globalAngle += state.rotationSpeed * 0.22 * dt;
         }
 
+        updateAutoTransform(dt);
         updateAndDrawSource(dt);
         renderKaleidoscope();
 
@@ -1097,8 +1331,83 @@
           state.sourceOffsetX = 0;
           state.sourceOffsetY = 0;
           state.sourceRotation = 0;
+          if (state.autoTransform) resetAutoTrajectories(true);
           syncSourceTransformUI();
           showToast('Source view reset');
+        });
+
+        // Auto Source Transform controls
+        const autoToggleBtn = document.getElementById('auto-transform-toggle');
+        const autoOptionsEl = document.getElementById('auto-transform-options');
+        autoToggleBtn.addEventListener('click', () => {
+          state.autoTransform = !state.autoTransform;
+          autoToggleBtn.setAttribute('aria-pressed', String(state.autoTransform));
+          autoToggleBtn.textContent = state.autoTransform ? 'On' : 'Off';
+          autoToggleBtn.className = state.autoTransform
+            ? 'px-2.5 py-1 rounded-full text-[10px] font-semibold border transition-all bg-amber-400/20 border-amber-400/50 text-amber-200 hover:bg-amber-400/30'
+            : 'px-2.5 py-1 rounded-full text-[10px] font-semibold border transition-all bg-white/5 border-white/10 text-neutral-400 hover:text-white hover:bg-white/10';
+          autoOptionsEl.classList.toggle('hidden', !state.autoTransform);
+
+          if (state.autoTransform) {
+            resetAutoTrajectories(true);
+          } else {
+            updateAutoAxisButtonStyles();
+          }
+        });
+
+        // Evolution mode: Blend (simultaneous) vs Solo (one at a time)
+        const evolveBtns = document.querySelectorAll('.auto-evolve-btn');
+        evolveBtns.forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.autoEvolve = btn.dataset.autoEvolve;
+            evolveBtns.forEach((b) => {
+              const active = b.dataset.autoEvolve === state.autoEvolve;
+              b.className = active
+                ? 'auto-evolve-btn px-2 py-1 rounded-lg text-[10px] font-medium transition-all bg-white/15 text-white shadow-sm'
+                : 'auto-evolve-btn px-2 py-1 rounded-lg text-[10px] font-medium transition-all text-neutral-400 hover:text-white';
+            });
+            if (state.autoTransform) {
+              resetAutoTrajectories(true);
+            } else {
+              updateAutoAxisButtonStyles();
+            }
+          });
+        });
+
+        // Manual "New path" button to immediately randomize direction and target
+        document.getElementById('auto-new-path-btn').addEventListener('click', () => {
+          if (getEnabledAutoAxes().length === 0) {
+            showToast('Enable at least one transform axis');
+            return;
+          }
+          resetAutoTrajectories(true);
+          showToast('New random trajectory');
+        });
+
+        document.querySelectorAll('.auto-axis-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const axis = btn.dataset.autoAxis;
+            const key = axis === 'rot' ? 'autoRot' : axis === 'x' ? 'autoX' : 'autoY';
+            state[key] = !state[key];
+            if (state.autoTransform) {
+              if (state.autoEvolve === 'solo') {
+                if (state.autoSoloAxis === axis && !state[key]) {
+                  pickNextSoloAxis();
+                } else if (!state.autoSoloAxis && state[key]) {
+                  state.autoSoloAxis = axis;
+                  startAutoLeg(axis);
+                }
+              } else if (state[key]) {
+                startAutoLeg(axis);
+              }
+            }
+            updateAutoAxisButtonStyles();
+          });
+        });
+
+        document.getElementById('auto-speed-slider').addEventListener('input', (e) => {
+          state.autoSpeed = parseFloat(e.target.value);
+          document.getElementById('auto-speed-val').textContent = state.autoSpeed.toFixed(2) + 'x';
         });
 
         // Edge Wrapping Mode toggle
@@ -1158,14 +1467,17 @@
         document.getElementById('source-rot-slider').addEventListener('input', (e) => {
           state.sourceRotation = parseFloat(e.target.value);
           document.getElementById('source-rot-val').textContent = `${Math.round(state.sourceRotation)}°`;
+          if (state.autoTransform) startAutoLeg('rot');
         });
         document.getElementById('offset-x-slider').addEventListener('input', (e) => {
           state.sourceOffsetX = parseFloat(e.target.value) / 100;
           document.getElementById('offset-x-val').textContent = `${e.target.value}%`;
+          if (state.autoTransform) startAutoLeg('x');
         });
         document.getElementById('offset-y-slider').addEventListener('input', (e) => {
           state.sourceOffsetY = parseFloat(e.target.value) / 100;
           document.getElementById('offset-y-val').textContent = `${e.target.value}%`;
+          if (state.autoTransform) startAutoLeg('y');
         });
 
         // Interactive dragging inside the Source Preview thumbnail
@@ -1181,6 +1493,7 @@
         }
         previewWrap.addEventListener('pointerdown', (e) => {
           previewDragging = true;
+          isUserDraggingSource = true;
           previewWrap.setPointerCapture(e.pointerId);
           updateOffsetFromPreview(e.clientX, e.clientY);
         });
@@ -1188,8 +1501,15 @@
           if (!previewDragging) return;
           updateOffsetFromPreview(e.clientX, e.clientY);
         });
-        previewWrap.addEventListener('pointerup', () => { previewDragging = false; });
-        previewWrap.addEventListener('pointercancel', () => { previewDragging = false; });
+        function stopPreviewDrag() {
+          previewDragging = false;
+          isUserDraggingSource = canvasDragging;
+          if (!isUserDraggingSource && state.autoTransform) {
+            resetAutoTrajectories(false);
+          }
+        }
+        previewWrap.addEventListener('pointerup', stopPreviewDrag);
+        previewWrap.addEventListener('pointercancel', stopPreviewDrag);
 
         // Interactive dragging on main canvas to pan source offset
         let canvasDragging = false;
@@ -1197,6 +1517,7 @@
         let lastPanY = 0;
         canvas.addEventListener('pointerdown', (e) => {
           canvasDragging = true;
+          isUserDraggingSource = true;
           lastPanX = e.clientX;
           lastPanY = e.clientY;
           canvas.classList.add('is-panning');
@@ -1215,7 +1536,11 @@
         });
         function stopCanvasPan() {
           canvasDragging = false;
+          isUserDraggingSource = previewDragging;
           canvas.classList.remove('is-panning');
+          if (!isUserDraggingSource && state.autoTransform) {
+            resetAutoTrajectories(false);
+          }
         }
         canvas.addEventListener('pointerup', stopCanvasPan);
         canvas.addEventListener('pointercancel', stopCanvasPan);
@@ -1370,11 +1695,32 @@
         }
       }
 
+      const DEFAULT_IMAGE_SRC = 'snowflake-5757.webp';
+      const DEFAULT_IMAGE_NAME = 'snowflake-5757.webp';
+
+      function loadDefaultImage() {
+        const img = new Image();
+        img.onload = () => {
+          // Only apply if user hasn't already uploaded their own image
+          if (!customImage) {
+            customImage = img;
+            customImageName = DEFAULT_IMAGE_NAME;
+            const label = document.getElementById('upload-image-label');
+            if (label) label.textContent = 'Replace Image';
+          }
+        };
+        img.onerror = () => {
+          console.warn('Could not load default image:', DEFAULT_IMAGE_SRC);
+        };
+        img.src = DEFAULT_IMAGE_SRC;
+      }
+
       // --- Initialize ---
       window.addEventListener('resize', resizeCanvas);
       window.onload = function () {
         resizeCanvas();
         createShapes();
+        loadDefaultImage();
         renderPaletteButtons();
         bindControls();
         requestAnimationFrame(animate);
