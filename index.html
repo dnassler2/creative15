@@ -110,6 +110,10 @@
       cursor: grab;
     }
 
+    body.hud-idle #kaleidoscope-canvas {
+      cursor: none;
+    }
+
     .source-preview-wrap {
       position: relative;
       width: 100%;
@@ -643,7 +647,7 @@
 
       // --- Application State ---
       const state = {
-        sourceMode: 'procedural', // 'procedural' | 'image'
+        sourceMode: 'image',      // 'procedural' | 'image'
         edgeMode: 'mirror',       // 'mirror' | 'repeat' | 'clamp'
         sourceOffsetX: 0,         // -0.5 to 0.5
         sourceOffsetY: 0,         // -0.5 to 0.5
@@ -1659,24 +1663,90 @@
       }
 
       function randomizeShapes() {
+        if (state.sourceMode === 'image') {
+          state.sourceRotation = Math.round(randomRange(-180, 180));
+          state.sourceOffsetX = randomRange(-0.45, 0.45);
+          state.sourceOffsetY = randomRange(-0.45, 0.45);
+          syncSourceTransformUI();
+          if (state.autoTransform) {
+            resetAutoTrajectories(true);
+          }
+          showToast('Transforms randomized');
+          return;
+        }
         createShapes();
         showToast('Shapes randomized');
       }
 
-      function toggleUiVisibility() {
-        state.isUiHidden = !state.isUiHidden;
+      let idleTimer = null;
+      let isIdleHidden = false;
+      let isAnyPointerDown = false;
+      const HUD_IDLE_MS = 2000;
+
+      function applyUiVisibility() {
         const panel = document.getElementById('hud-panel');
         const showBtn = document.getElementById('show-ui-btn');
 
-        if (state.isUiHidden) {
+        if (isIdleHidden) {
+          panel.classList.add('hud-hidden');
+          showBtn.classList.add('opacity-0', 'pointer-events-none');
+          showBtn.classList.remove('opacity-100');
+          document.body.classList.add('hud-idle');
+        } else if (state.isUiHidden) {
           panel.classList.add('hud-hidden');
           showBtn.classList.remove('opacity-0', 'pointer-events-none');
           showBtn.classList.add('opacity-100');
+          document.body.classList.remove('hud-idle');
         } else {
           panel.classList.remove('hud-hidden');
           showBtn.classList.add('opacity-0', 'pointer-events-none');
           showBtn.classList.remove('opacity-100');
+          document.body.classList.remove('hud-idle');
         }
+      }
+
+      function scheduleHudIdleHide() {
+        if (idleTimer) clearTimeout(idleTimer);
+        if (isAnyPointerDown) return;
+        idleTimer = setTimeout(() => {
+          isIdleHidden = true;
+          applyUiVisibility();
+        }, HUD_IDLE_MS);
+      }
+
+      function handleUserActivity() {
+        if (isIdleHidden) {
+          isIdleHidden = false;
+          applyUiVisibility();
+        }
+        scheduleHudIdleHide();
+      }
+
+      function initHudAutoHide() {
+        window.addEventListener('pointermove', handleUserActivity, { passive: true });
+        window.addEventListener('mousemove', handleUserActivity, { passive: true });
+        window.addEventListener('wheel', handleUserActivity, { passive: true });
+        window.addEventListener('keydown', handleUserActivity, { passive: true });
+        window.addEventListener('pointerdown', () => {
+          isAnyPointerDown = true;
+          handleUserActivity();
+        }, { passive: true });
+        window.addEventListener('pointerup', () => {
+          isAnyPointerDown = false;
+          scheduleHudIdleHide();
+        }, { passive: true });
+        window.addEventListener('pointercancel', () => {
+          isAnyPointerDown = false;
+          scheduleHudIdleHide();
+        }, { passive: true });
+        scheduleHudIdleHide();
+      }
+
+      function toggleUiVisibility() {
+        state.isUiHidden = !state.isUiHidden;
+        isIdleHidden = false;
+        applyUiVisibility();
+        scheduleHudIdleHide();
       }
 
       function savePng() {
@@ -1723,6 +1793,8 @@
         loadDefaultImage();
         renderPaletteButtons();
         bindControls();
+        setSourceMode('image');
+        initHudAutoHide();
         requestAnimationFrame(animate);
       };
     })();
