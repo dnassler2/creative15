@@ -1,0 +1,1385 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kaleidoscope — Interactive Geometric Generator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #141619;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      color: #f1f5f9;
+      user-select: none;
+    }
+
+    #kaleidoscope-canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+    }
+
+    /* Custom minimalist range sliders */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+      outline: none;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    input[type="range"]:hover {
+      background: rgba(255, 255, 255, 0.24);
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #f8fafc;
+      border: 2px solid #0f172a;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+      cursor: pointer;
+      transition: transform 0.12s ease, background-color 0.15s ease;
+    }
+
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+      background: #ffffff;
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #f8fafc;
+      border: 2px solid #0f172a;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+      cursor: pointer;
+      transition: transform 0.12s ease, background-color 0.15s ease;
+    }
+
+    /* Smooth glassmorphic scrollbar if viewport is short */
+    .hud-scroll::-webkit-scrollbar {
+      width: 4px;
+    }
+    .hud-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .hud-scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.18);
+      border-radius: 999px;
+    }
+
+    /* Subtle transition for UI hide/show */
+    .hud-panel {
+      transition: opacity 0.28s cubic-bezier(0.16, 1, 0.3, 1), transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .hud-hidden {
+      opacity: 0;
+      transform: translateY(10px) scale(0.98);
+      pointer-events: none;
+    }
+
+    #kaleidoscope-canvas.is-panning {
+      cursor: grabbing;
+    }
+
+    #kaleidoscope-canvas {
+      cursor: grab;
+    }
+
+    .source-preview-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      border-radius: 0.75rem;
+      overflow: hidden;
+      background: #0d0e10;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    #source-preview-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #source-crosshair {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 2px solid #ffffff;
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.75), 0 0 8px rgba(0, 0, 0, 0.6);
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      left: 50%;
+      top: 50%;
+    }
+
+    #source-crosshair::after {
+      content: '';
+      position: absolute;
+      inset: 4px;
+      border-radius: 50%;
+      background: #fbbf24;
+    }
+
+    #drop-overlay {
+      transition: opacity 0.2s ease;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Full-viewport High-DPI Kaleidoscope Canvas -->
+  <canvas id="kaleidoscope-canvas" aria-label="Interactive geometric kaleidoscope canvas"></canvas>
+
+  <!-- Drag-and-drop overlay for custom source images -->
+  <div
+    id="drop-overlay"
+    class="fixed inset-0 z-40 flex items-center justify-center bg-neutral-950/70 backdrop-blur-sm opacity-0 pointer-events-none"
+  >
+    <div class="px-8 py-6 rounded-2xl border-2 border-dashed border-amber-400/70 bg-neutral-900/90 text-center shadow-2xl">
+      <p class="text-sm font-semibold text-white">Drop image to reflect</p>
+      <p class="text-xs text-neutral-400 mt-1">PNG, JPG, WebP, or GIF</p>
+    </div>
+  </div>
+
+  <!-- Minimal floating toggle button when HUD is hidden (always subtly accessible) -->
+  <button
+    id="show-ui-btn"
+    type="button"
+    class="fixed top-4 right-4 z-30 flex items-center gap-2 px-3 py-2 rounded-full bg-neutral-900/65 hover:bg-neutral-800/80 backdrop-blur-md border border-white/10 text-xs font-medium text-neutral-200 shadow-lg transition-all duration-200 opacity-0 pointer-events-none"
+    title="Show Controls (H)"
+  >
+    <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+      <circle cx="12" cy="12" r="3"/>
+    </svg>
+    <span>Controls</span>
+  </button>
+
+  <!-- Floating Glassmorphic HUD Control Panel -->
+  <aside
+    id="hud-panel"
+    class="hud-panel fixed top-4 right-4 z-20 w-[290px] sm:w-[304px] max-h-[calc(100vh-2rem)] flex flex-col rounded-2xl bg-neutral-950/72 backdrop-blur-xl border border-white/10 shadow-[0_16px_48px_rgba(0,0,0,0.5)] overflow-hidden"
+  >
+    <!-- Header -->
+    <div class="flex items-center justify-between px-4 py-3 border-b border-white/10 shrink-0">
+      <div class="flex items-center gap-2.5">
+        <span class="w-2.5 h-2.5 rounded-full bg-amber-400/90 shadow-[0_0_10px_rgba(251,191,36,0.6)]" id="status-dot"></span>
+        <div>
+          <h1 class="text-[13px] font-semibold tracking-tight text-white leading-tight">Kaleidoscope</h1>
+          <p class="text-[10px] text-neutral-400 tracking-wide uppercase">Geometric Studio</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1">
+        <button
+          id="collapse-btn"
+          type="button"
+          class="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
+          title="Collapse Panel"
+          aria-label="Collapse control panel"
+        >
+          <svg id="collapse-icon" xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="18 15 12 9 6 15"></polyline>
+          </svg>
+        </button>
+        <button
+          id="hide-ui-btn"
+          type="button"
+          class="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
+          title="Hide HUD (H)"
+          aria-label="Hide interface"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/>
+            <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/>
+            <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/>
+            <line x1="2" x2="22" y1="2" y2="22"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Collapsible Body -->
+    <div id="hud-body" class="hud-scroll overflow-y-auto px-4 py-3.5 space-y-4">
+
+      <!-- Source Section -->
+      <div class="space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-medium text-neutral-300">Source Input</span>
+          <button
+            id="reset-source-btn"
+            type="button"
+            class="text-[10px] text-neutral-400 hover:text-white transition-colors"
+            title="Reset source offset and rotation"
+          >
+            Reset view
+          </button>
+        </div>
+
+        <div id="source-mode-toggle" class="grid grid-cols-2 gap-1 p-1 rounded-xl bg-white/5 border border-white/10">
+          <button
+            type="button"
+            data-source="procedural"
+            class="source-mode-btn px-2 py-1.5 rounded-lg text-[10px] font-medium transition-all bg-white/15 text-white shadow-sm"
+          >
+            Shapes
+          </button>
+          <button
+            type="button"
+            data-source="image"
+            class="source-mode-btn px-2 py-1.5 rounded-lg text-[10px] font-medium transition-all text-neutral-400 hover:text-white"
+          >
+            Image
+          </button>
+        </div>
+
+        <!-- Live Interactive Source Preview -->
+        <div class="source-preview-wrap" id="source-preview-wrap" title="Drag to pan the reflected focal point">
+          <canvas id="source-preview-canvas" width="272" height="170"></canvas>
+          <div id="source-crosshair"></div>
+        </div>
+        <p class="text-[10px] text-neutral-500 -mt-1">Drag preview or canvas to shift reflected region.</p>
+
+        <!-- Image Upload Controls (shown when Image mode is active) -->
+        <div id="image-controls" class="hidden space-y-2.5">
+          <input id="image-file-input" type="file" accept="image/*" class="hidden" />
+          <div class="flex gap-1.5">
+            <button
+              id="upload-image-btn"
+              type="button"
+              class="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/16 border border-white/10 text-[11px] font-medium text-neutral-100 transition-all"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+              <span id="upload-image-label">Upload Image</span>
+            </button>
+          </div>
+
+          <div>
+            <span class="block text-[11px] font-medium text-neutral-300 mb-1.5">Edge Wrapping</span>
+            <div id="edge-mode-toggle" class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/5 border border-white/10">
+              <button
+                type="button"
+                data-edge="mirror"
+                class="edge-mode-btn px-2 py-1 rounded-lg text-[10px] font-medium transition-all bg-white/15 text-white shadow-sm"
+              >
+                Mirror
+              </button>
+              <button
+                type="button"
+                data-edge="repeat"
+                class="edge-mode-btn px-2 py-1 rounded-lg text-[10px] font-medium transition-all text-neutral-400 hover:text-white"
+              >
+                Repeat
+              </button>
+              <button
+                type="button"
+                data-edge="clamp"
+                class="edge-mode-btn px-2 py-1 rounded-lg text-[10px] font-medium transition-all text-neutral-400 hover:text-white"
+              >
+                Solid
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Source Transform Sliders -->
+        <div class="space-y-3 pt-1">
+          <!-- Source Rotation -->
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="source-rot-slider" class="text-[11px] font-medium text-neutral-300">Source Rotation</label>
+              <span id="source-rot-val" class="text-[11px] font-mono text-neutral-100 bg-white/10 px-1.5 py-0.5 rounded">0°</span>
+            </div>
+            <input id="source-rot-slider" type="range" min="-180" max="180" step="1" value="0" />
+          </div>
+
+          <!-- Source Offset X -->
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="offset-x-slider" class="text-[11px] font-medium text-neutral-300">Offset X</label>
+              <span id="offset-x-val" class="text-[11px] font-mono text-neutral-100 bg-white/10 px-1.5 py-0.5 rounded">0%</span>
+            </div>
+            <input id="offset-x-slider" type="range" min="-50" max="50" step="1" value="0" />
+          </div>
+
+          <!-- Source Offset Y -->
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="offset-y-slider" class="text-[11px] font-medium text-neutral-300">Offset Y</label>
+              <span id="offset-y-val" class="text-[11px] font-mono text-neutral-100 bg-white/10 px-1.5 py-0.5 rounded">0%</span>
+            </div>
+            <input id="offset-y-slider" type="range" min="-50" max="50" step="1" value="0" />
+          </div>
+        </div>
+      </div>
+
+      <div class="h-px bg-white/10"></div>
+
+      <!-- Sliders Section -->
+      <div class="space-y-3.5">
+        <!-- Symmetry Segments -->
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label for="segments-slider" class="text-[11px] font-medium text-neutral-300">Symmetry Segments</label>
+            <span id="segments-val" class="text-[11px] font-mono text-neutral-100 bg-white/10 px-1.5 py-0.5 rounded">12</span>
+          </div>
+          <input id="segments-slider" type="range" min="4" max="24" step="2" value="12" />
+        </div>
+
+        <!-- Rotation Speed -->
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label for="rotation-slider" class="text-[11px] font-medium text-neutral-300">Rotation Speed</label>
+            <span id="rotation-val" class="text-[11px] font-mono text-neutral-100 bg-white/10 px-1.5 py-0.5 rounded">0.35x</span>
+          </div>
+          <input id="rotation-slider" type="range" min="0" max="2.0" step="0.05" value="0.35" />
+        </div>
+
+        <!-- Zoom / Scale -->
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label for="zoom-slider" class="text-[11px] font-medium text-neutral-300">Zoom / Scale</label>
+            <span id="zoom-val" class="text-[11px] font-mono text-neutral-100 bg-white/10 px-1.5 py-0.5 rounded">1.10x</span>
+          </div>
+          <input id="zoom-slider" type="range" min="0.4" max="2.5" step="0.05" value="1.1" />
+        </div>
+
+        <!-- Procedural-only sliders -->
+        <div id="procedural-sliders" class="space-y-3.5">
+          <!-- Shape Drift / Motion Speed -->
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="drift-slider" class="text-[11px] font-medium text-neutral-300">Shape Drift Speed</label>
+              <span id="drift-val" class="text-[11px] font-mono text-neutral-100 bg-white/10 px-1.5 py-0.5 rounded">0.40x</span>
+            </div>
+            <input id="drift-slider" type="range" min="0" max="2.0" step="0.05" value="0.4" />
+          </div>
+
+          <!-- Shape Density -->
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="density-slider" class="text-[11px] font-medium text-neutral-300">Shape Count</label>
+              <span id="density-val" class="text-[11px] font-mono text-neutral-100 bg-white/10 px-1.5 py-0.5 rounded">44</span>
+            </div>
+            <input id="density-slider" type="range" min="12" max="80" step="4" value="44" />
+          </div>
+
+          <!-- Shape Scale -->
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="shape-scale-slider" class="text-[11px] font-medium text-neutral-300">Shape Size</label>
+              <span id="shape-scale-val" class="text-[11px] font-mono text-neutral-100 bg-white/10 px-1.5 py-0.5 rounded">1.00x</span>
+            </div>
+            <input id="shape-scale-slider" type="range" min="0.4" max="1.8" step="0.05" value="1.0" />
+          </div>
+        </div>
+      </div>
+
+      <div id="procedural-palette-wrap" class="space-y-4">
+        <div class="h-px bg-white/10"></div>
+
+        <!-- Color Palettes -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-[11px] font-medium text-neutral-300">Color Palette</span>
+            <span id="palette-name" class="text-[10px] text-neutral-400">Mid-Century Earthy</span>
+          </div>
+          <div id="palette-grid" class="grid grid-cols-1 gap-1.5">
+            <!-- Populated dynamically via JS -->
+          </div>
+        </div>
+
+        <div class="h-px bg-white/10"></div>
+
+        <!-- Pattern Style Toggle -->
+        <div>
+          <span class="block text-[11px] font-medium text-neutral-300 mb-2">Pattern Style</span>
+          <div id="style-toggle" class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/5 border border-white/10">
+            <button
+              type="button"
+              data-style="blocks"
+              class="style-btn px-2 py-1.5 rounded-lg text-[10px] font-medium transition-all text-neutral-400 hover:text-white"
+            >
+              Blocks
+            </button>
+            <button
+              type="button"
+              data-style="lines"
+              class="style-btn px-2 py-1.5 rounded-lg text-[10px] font-medium transition-all text-neutral-400 hover:text-white"
+            >
+              Arcs &amp; Lines
+            </button>
+            <button
+              type="button"
+              data-style="mixed"
+              class="style-btn px-2 py-1.5 rounded-lg text-[10px] font-medium transition-all bg-white/15 text-white shadow-sm"
+            >
+              Mixed
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="h-px bg-white/10"></div>
+
+      <!-- Action Buttons -->
+      <div class="grid grid-cols-3 gap-2">
+        <button
+          id="play-pause-btn"
+          type="button"
+          class="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-white text-neutral-950 hover:bg-neutral-200 active:scale-[0.98] text-[11px] font-semibold transition-all shadow-sm"
+          title="Play / Pause (Space)"
+        >
+          <svg id="play-pause-icon" xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
+            <rect x="6" y="4" width="4" height="16" rx="1"/>
+            <rect x="14" y="4" width="4" height="16" rx="1"/>
+          </svg>
+          <span id="play-pause-label">Pause</span>
+        </button>
+
+        <button
+          id="randomize-btn"
+          type="button"
+          class="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/16 active:scale-[0.98] border border-white/10 text-neutral-100 text-[11px] font-medium transition-all"
+          title="Randomize Shapes (R)"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="16 3 21 3 21 8"></polyline>
+            <line x1="4" y1="20" x2="21" y2="3"></line>
+            <polyline points="21 16 21 21 16 21"></polyline>
+            <line x1="15" y1="15" x2="21" y2="21"></line>
+            <line x1="4" y1="4" x2="9" y2="9"></line>
+          </svg>
+          <span>Shuffle</span>
+        </button>
+
+        <button
+          id="save-btn"
+          type="button"
+          class="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/16 active:scale-[0.98] border border-white/10 text-neutral-100 text-[11px] font-medium transition-all"
+          title="Download current frame as PNG"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>PNG</span>
+        </button>
+      </div>
+
+      <!-- Subtle Keyboard Shortcut Hint -->
+      <div class="flex items-center justify-center gap-3 pt-1 text-[10px] text-neutral-500">
+        <span><kbd class="px-1 py-0.5 rounded bg-white/5 border border-white/10 text-neutral-400">Space</kbd> Pause</span>
+        <span><kbd class="px-1 py-0.5 rounded bg-white/5 border border-white/10 text-neutral-400">R</kbd> Shuffle</span>
+        <span><kbd class="px-1 py-0.5 rounded bg-white/5 border border-white/10 text-neutral-400">H</kbd> UI</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Toast feedback message (no alert()) -->
+  <div
+    id="toast"
+    class="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-neutral-900/90 backdrop-blur-md border border-white/15 text-xs font-medium text-neutral-100 shadow-xl opacity-0 pointer-events-none transition-opacity duration-200"
+  ></div>
+
+  <script>
+    /**
+     * Interactive HTML5 Canvas Kaleidoscope Generator
+     * - Offscreen source pattern engine with smooth drifting geometric primitives
+     * - Radial mirror/clipping symmetry using ctx.save(), rotate(), scale(1, -1), and clip()
+     * - High-DPI canvas scaling and calm requestAnimationFrame loop
+     */
+
+    (function () {
+      'use strict';
+
+      // --- Curated Color Palettes ---
+      const PALETTES = [
+        {
+          id: 'earth',
+          name: 'Mid-Century Earthy',
+          bg: '#1c1d1f',
+          colors: ['#4a6b82', '#d49a3a', '#c45b47', '#7b9971', '#ede4d3', '#2e3840']
+        },
+        {
+          id: 'monochrome',
+          name: 'High-Contrast Monochrome',
+          bg: '#0d0e10',
+          colors: ['#ffffff', '#cbd5e1', '#64748b', '#334155', '#e2e8f0', '#1e293b']
+        },
+        {
+          id: 'twilight',
+          name: 'Slate & Twilight',
+          bg: '#0f172a',
+          colors: ['#1e3a5f', '#476a8c', '#5ca4a9', '#cbd5e1', '#e6f0f5', '#2c415e']
+        },
+        {
+          id: 'mineral',
+          name: 'Warm Mineral',
+          bg: '#1d1b19',
+          colors: ['#a85334', '#6b7548', '#b88386', '#d6a43e', '#2f2d2a', '#e9dec9']
+        },
+        {
+          id: 'custom',
+          name: 'Custom / Randomized',
+          bg: '#16181d',
+          colors: ['#6b8ea8', '#d9a441', '#c76d5d', '#6fa89c', '#ebe6db', '#39414f']
+        }
+      ];
+
+      // --- Application State ---
+      const state = {
+        sourceMode: 'procedural', // 'procedural' | 'image'
+        edgeMode: 'mirror',       // 'mirror' | 'repeat' | 'clamp'
+        sourceOffsetX: 0,         // -0.5 to 0.5
+        sourceOffsetY: 0,         // -0.5 to 0.5
+        sourceRotation: 0,        // degrees -180 to 180
+        shapeCount: 44,
+        shapeScale: 1.0,
+        segments: 12,
+        rotationSpeed: 0.35,
+        driftSpeed: 0.4,
+        zoom: 1.1,
+        paletteIndex: 0,
+        patternStyle: 'mixed', // 'blocks' | 'lines' | 'mixed'
+        isPlaying: true,
+        isCollapsed: false,
+        isUiHidden: false,
+        globalAngle: 0,
+        lastTime: 0
+      };
+
+      // --- Canvas Setup ---
+      const canvas = document.getElementById('kaleidoscope-canvas');
+      const ctx = canvas.getContext('2d');
+
+      const previewCanvas = document.getElementById('source-preview-canvas');
+      const pCtx = previewCanvas.getContext('2d');
+      const crosshairEl = document.getElementById('source-crosshair');
+
+      // Offscreen source pattern canvas (high resolution for crisp zoomed wedges)
+      const SOURCE_SIZE = 720;
+      const sourceCanvas = document.createElement('canvas');
+      sourceCanvas.width = SOURCE_SIZE;
+      sourceCanvas.height = SOURCE_SIZE;
+      const sCtx = sourceCanvas.getContext('2d');
+
+      // Uploaded custom image state
+      let customImage = null;
+      let customImageName = '';
+
+      let viewWidth = window.innerWidth;
+      let viewHeight = window.innerHeight;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      // --- Geometric Shapes Engine ---
+      let shapes = [];
+
+      function randomRange(min, max) {
+        return min + Math.random() * (max - min);
+      }
+
+      /**
+       * Generates a harmonious random palette when user selects "Custom / Randomized"
+       */
+      function generateRandomPalette() {
+        const baseHue = Math.random() * 360;
+        const hues = [
+          baseHue,
+          (baseHue + 35 + Math.random() * 25) % 360,
+          (baseHue + 150 + Math.random() * 40) % 360,
+          (baseHue + 205 + Math.random() * 30) % 360,
+          (baseHue + 310 + Math.random() * 25) % 360
+        ];
+
+        const bgLight = 8 + Math.random() * 6;
+        const bgSat = 10 + Math.random() * 14;
+        const bg = `hsl(${baseHue.toFixed(0)}, ${bgSat.toFixed(0)}%, ${bgLight.toFixed(0)}%)`;
+
+        const colors = hues.map((h, i) => {
+          const sat = i === 4 ? 18 + Math.random() * 14 : 36 + Math.random() * 28;
+          const light = i === 4 ? 82 + Math.random() * 10 : 42 + Math.random() * 24;
+          return `hsl(${h.toFixed(0)}, ${sat.toFixed(0)}%, ${light.toFixed(0)}%)`;
+        });
+        colors.push(`hsl(${((baseHue + 180) % 360).toFixed(0)}, 20%, 22%)`);
+
+        PALETTES[4].bg = bg;
+        PALETTES[4].colors = colors;
+      }
+
+      /**
+       * Creates drifting geometric primitives for the offscreen source canvas.
+       */
+      function createShapes(count = state.shapeCount) {
+        shapes = [];
+        const total = count;
+        const types = ['circle', 'triangle', 'arc', 'bar', 'line', 'ring'];
+
+        for (let i = 0; i < total; i++) {
+          const type = types[i % types.length];
+          const colorIdx = i % 6;
+          // Distribute gently across the offscreen canvas
+          const radius = randomRange(18, 125);
+          const x = randomRange(radius * 0.4, SOURCE_SIZE - radius * 0.4);
+          const y = randomRange(radius * 0.4, SOURCE_SIZE - radius * 0.4);
+
+          shapes.push({
+            type,
+            x,
+            y,
+            vx: randomRange(-28, 28),
+            vy: randomRange(-28, 28),
+            size: radius,
+            thickness: randomRange(1.5, 4.5),
+            barWidth: randomRange(60, 180),
+            barHeight: randomRange(12, 34),
+            angle: randomRange(0, Math.PI * 2),
+            vAngle: randomRange(-0.45, 0.45),
+            arcSpan: randomRange(Math.PI * 0.35, Math.PI * 1.45),
+            colorIdx,
+            alpha: randomRange(0.72, 0.96),
+            // Phase for subtle breathing pulse
+            pulsePhase: randomRange(0, Math.PI * 2),
+            pulseSpeed: randomRange(0.4, 1.1)
+          });
+        }
+      }
+
+      /**
+       * Resize canvas to match viewport and devicePixelRatio for razor-sharp edges
+       */
+      function resizeCanvas() {
+        viewWidth = window.innerWidth;
+        viewHeight = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        canvas.width = Math.floor(viewWidth * dpr);
+        canvas.height = Math.floor(viewHeight * dpr);
+        canvas.style.width = viewWidth + 'px';
+        canvas.style.height = viewHeight + 'px';
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      /**
+       * Draws a rounded rectangle helper
+       */
+      function drawRoundedRect(c, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        c.beginPath();
+        c.moveTo(x + radius, y);
+        c.arcTo(x + w, y, x + w, y + h, radius);
+        c.arcTo(x + w, y + h, x, y + h, radius);
+        c.arcTo(x, y + h, x, y, radius);
+        c.arcTo(x, y, x + w, y, radius);
+        c.closePath();
+      }
+
+      /**
+       * Updates shape positions and renders the offscreen source pattern canvas
+       */
+      function updateAndDrawSource(dt) {
+        const palette = PALETTES[state.paletteIndex];
+
+        // Fill offscreen background with palette ground tone
+        sCtx.fillStyle = palette.bg;
+        sCtx.fillRect(0, 0, SOURCE_SIZE, SOURCE_SIZE);
+
+        if (state.sourceMode === 'image') {
+          if (customImage) {
+            // Cover-fit uploaded image inside the square offscreen source canvas
+            const imgAspect = customImage.naturalWidth / Math.max(1, customImage.naturalHeight);
+            let drawW = SOURCE_SIZE;
+            let drawH = SOURCE_SIZE;
+            let dx = 0;
+            let dy = 0;
+            if (imgAspect > 1) {
+              drawW = SOURCE_SIZE * imgAspect;
+              dx = (SOURCE_SIZE - drawW) / 2;
+            } else {
+              drawH = SOURCE_SIZE / imgAspect;
+              dy = (SOURCE_SIZE - drawH) / 2;
+            }
+            sCtx.drawImage(customImage, dx, dy, drawW, drawH);
+          } else {
+            // Subtle placeholder visual until the user uploads an image
+            const grad = sCtx.createLinearGradient(0, 0, SOURCE_SIZE, SOURCE_SIZE);
+            grad.addColorStop(0, '#1e293b');
+            grad.addColorStop(0.5, '#334155');
+            grad.addColorStop(1, '#0f172a');
+            sCtx.fillStyle = grad;
+            sCtx.fillRect(0, 0, SOURCE_SIZE, SOURCE_SIZE);
+
+            sCtx.strokeStyle = 'rgba(255,255,255,0.12)';
+            sCtx.lineWidth = 2;
+            sCtx.beginPath();
+            sCtx.arc(SOURCE_SIZE / 2, SOURCE_SIZE / 2, 120, 0, Math.PI * 2);
+            sCtx.stroke();
+
+            sCtx.fillStyle = 'rgba(255,255,255,0.45)';
+            sCtx.font = '500 26px Inter, sans-serif';
+            sCtx.textAlign = 'center';
+            sCtx.textBaseline = 'middle';
+            sCtx.fillText('Upload or drop an image', SOURCE_SIZE / 2, SOURCE_SIZE / 2);
+          }
+          drawSourcePreview();
+          return;
+        }
+
+        const moveScale = state.driftSpeed;
+        const margin = 120;
+
+        for (let i = 0; i < shapes.length; i++) {
+          const s = shapes[i];
+
+          // Update motion when playing
+          if (state.isPlaying && moveScale > 0) {
+            s.x += s.vx * dt * moveScale;
+            s.y += s.vy * dt * moveScale;
+            s.angle += s.vAngle * dt * moveScale;
+            s.pulsePhase += s.pulseSpeed * dt * moveScale;
+
+            // Soft wrap-around so shapes continuously glide through the field
+            if (s.x < -margin) s.x = SOURCE_SIZE + margin;
+            if (s.x > SOURCE_SIZE + margin) s.x = -margin;
+            if (s.y < -margin) s.y = SOURCE_SIZE + margin;
+            if (s.y > SOURCE_SIZE + margin) s.y = -margin;
+          }
+
+          // Filter shape rendering by selected Pattern Style
+          const isLineType = s.type === 'arc' || s.type === 'line' || s.type === 'ring';
+          if (state.patternStyle === 'blocks' && isLineType) continue;
+          if (state.patternStyle === 'lines' && !isLineType) continue;
+
+          const color = palette.colors[s.colorIdx % palette.colors.length];
+          const breathe = (1 + Math.sin(s.pulsePhase) * 0.06) * state.shapeScale;
+
+          sCtx.save();
+          sCtx.translate(s.x, s.y);
+          sCtx.rotate(s.angle);
+          sCtx.scale(breathe, breathe);
+          sCtx.globalAlpha = s.alpha;
+
+          if (s.type === 'circle') {
+            sCtx.beginPath();
+            sCtx.arc(0, 0, s.size * 0.55, 0, Math.PI * 2);
+            sCtx.fillStyle = color;
+            sCtx.fill();
+          } else if (s.type === 'triangle') {
+            const r = s.size * 0.72;
+            sCtx.beginPath();
+            sCtx.moveTo(0, -r);
+            sCtx.lineTo(r * 0.866, r * 0.5);
+            sCtx.lineTo(-r * 0.866, r * 0.5);
+            sCtx.closePath();
+            sCtx.fillStyle = color;
+            sCtx.fill();
+          } else if (s.type === 'bar') {
+            drawRoundedRect(sCtx, -s.barWidth / 2, -s.barHeight / 2, s.barWidth, s.barHeight, s.barHeight / 2);
+            sCtx.fillStyle = color;
+            sCtx.fill();
+          } else if (s.type === 'arc') {
+            sCtx.beginPath();
+            sCtx.arc(0, 0, s.size * 0.9, 0, s.arcSpan);
+            sCtx.strokeStyle = color;
+            sCtx.lineWidth = s.thickness;
+            sCtx.lineCap = 'round';
+            sCtx.stroke();
+          } else if (s.type === 'ring') {
+            sCtx.beginPath();
+            sCtx.arc(0, 0, s.size * 0.65, 0, Math.PI * 2);
+            sCtx.strokeStyle = color;
+            sCtx.lineWidth = Math.max(1.2, s.thickness * 0.8);
+            sCtx.stroke();
+          } else if (s.type === 'line') {
+            const halfLen = s.barWidth * 0.75;
+            sCtx.beginPath();
+            sCtx.moveTo(-halfLen, 0);
+            sCtx.lineTo(halfLen, 0);
+            sCtx.strokeStyle = color;
+            sCtx.lineWidth = Math.max(1, s.thickness * 0.65);
+            sCtx.lineCap = 'round';
+            sCtx.stroke();
+          }
+
+          sCtx.restore();
+        }
+
+        drawSourcePreview();
+      }
+
+      /**
+       * Renders the live source preview thumbnail inside the HUD
+       */
+      function drawSourcePreview() {
+        const pw = previewCanvas.width;
+        const ph = previewCanvas.height;
+        pCtx.clearRect(0, 0, pw, ph);
+        pCtx.drawImage(sourceCanvas, 0, 0, SOURCE_SIZE, SOURCE_SIZE, 0, 0, pw, ph);
+
+        // Keep crosshair synced with offset state
+        const leftPct = 50 + state.sourceOffsetX * 100;
+        const topPct = 50 + state.sourceOffsetY * 100;
+        crosshairEl.style.left = `${leftPct}%`;
+        crosshairEl.style.top = `${topPct}%`;
+      }
+
+      /**
+       * Draws the source canvas centered around origin with optional 3x3 edge wrapping
+       */
+      function drawWrappedSource(targetCtx, drawW, drawH) {
+        if (state.edgeMode === 'clamp') {
+          targetCtx.drawImage(sourceCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
+          return;
+        }
+
+        for (let tx = -1; tx <= 1; tx++) {
+          for (let ty = -1; ty <= 1; ty++) {
+            targetCtx.save();
+            targetCtx.translate(tx * drawW, ty * drawH);
+            if (state.edgeMode === 'mirror') {
+              const sx = Math.abs(tx) % 2 === 1 ? -1 : 1;
+              const sy = Math.abs(ty) % 2 === 1 ? -1 : 1;
+              targetCtx.scale(sx, sy);
+            }
+            targetCtx.drawImage(sourceCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
+            targetCtx.restore();
+          }
+        }
+      }
+
+      /**
+       * Renders the kaleidoscope using radial wedge clipping and alternating mirroring
+       */
+      function renderKaleidoscope() {
+        const palette = PALETTES[state.paletteIndex];
+        const cx = viewWidth / 2;
+        const cy = viewHeight / 2;
+
+        // Radius covers the farthest corner so there are no empty gaps
+        const outerRadius = Math.hypot(cx, cy) + 2;
+
+        // Fill base background
+        ctx.fillStyle = palette.bg;
+        ctx.fillRect(0, 0, viewWidth, viewHeight);
+
+        const slices = state.segments;
+        const sliceAngle = (Math.PI * 2) / slices;
+
+        // Slight angular overlap eliminates hairline anti-aliasing seams between wedges
+        const overlap = 0.0045;
+
+        // Calculate source image draw size scaled by Zoom / Scale slider
+        const drawScale = (outerRadius * 1.15 * state.zoom) / (SOURCE_SIZE * 0.65);
+        const drawW = SOURCE_SIZE * drawScale;
+        const drawH = SOURCE_SIZE * drawScale;
+
+        const sourceRotRad = (state.sourceRotation * Math.PI) / 180;
+        const shiftX = -state.sourceOffsetX * drawW;
+        const shiftY = -state.sourceOffsetY * drawH;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(state.globalAngle);
+
+        for (let i = 0; i < slices; i++) {
+          ctx.save();
+          ctx.rotate(i * sliceAngle);
+
+          // Mirror every odd segment seamlessly around the radial axis
+          if (i % 2 === 1) {
+            ctx.scale(1, -1);
+          }
+
+          // Clip triangular pie wedge
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.arc(0, 0, outerRadius, -sliceAngle / 2 - overlap, sliceAngle / 2 + overlap);
+          ctx.closePath();
+          ctx.clip();
+
+          // Apply independent source rotation and pan offset
+          ctx.rotate(sourceRotRad);
+          ctx.translate(shiftX, shiftY);
+
+          drawWrappedSource(ctx, drawW, drawH);
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Main animation loop
+       */
+      function animate(timestamp) {
+        if (!state.lastTime) state.lastTime = timestamp;
+        // Clamp delta time to avoid jumps when tabbing back in
+        const dt = Math.min((timestamp - state.lastTime) / 1000, 0.05);
+        state.lastTime = timestamp;
+
+        if (state.isPlaying) {
+          state.globalAngle += state.rotationSpeed * 0.22 * dt;
+        }
+
+        updateAndDrawSource(dt);
+        renderKaleidoscope();
+
+        requestAnimationFrame(animate);
+      }
+
+      // --- UI Toast Notification Helper ---
+      let toastTimer = null;
+      function showToast(message) {
+        const toast = document.getElementById('toast');
+        toast.textContent = message;
+        toast.classList.remove('opacity-0');
+        toast.classList.add('opacity-100');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toast.classList.remove('opacity-100');
+          toast.classList.add('opacity-0');
+        }, 1600);
+      }
+
+      // --- Build Palette Selector Buttons ---
+      function renderPaletteButtons() {
+        const grid = document.getElementById('palette-grid');
+        grid.innerHTML = '';
+
+        PALETTES.forEach((pal, idx) => {
+          const isActive = idx === state.paletteIndex;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `flex items-center justify-between w-full px-2.5 py-2 rounded-xl border text-left transition-all ${
+            isActive
+              ? 'bg-white/14 border-white/30 text-white shadow-sm'
+              : 'bg-white/[0.03] border-white/8 text-neutral-300 hover:bg-white/[0.08] hover:border-white/15'
+          }`;
+
+          const labelSpan = document.createElement('span');
+          labelSpan.className = 'text-[11px] font-medium truncate pr-2';
+          labelSpan.textContent = pal.id === 'custom' ? 'Custom / Randomize' : pal.name;
+
+          const swatches = document.createElement('div');
+          swatches.className = 'flex items-center gap-1 shrink-0';
+          pal.colors.slice(0, 5).forEach((color) => {
+            const dot = document.createElement('span');
+            dot.className = 'w-2.5 h-2.5 rounded-full ring-1 ring-black/30';
+            dot.style.backgroundColor = color;
+            swatches.appendChild(dot);
+          });
+
+          btn.appendChild(labelSpan);
+          btn.appendChild(swatches);
+
+          btn.addEventListener('click', () => {
+            if (pal.id === 'custom') {
+              generateRandomPalette();
+            }
+            state.paletteIndex = idx;
+            document.getElementById('palette-name').textContent = pal.name;
+            renderPaletteButtons();
+            if (pal.id === 'custom') {
+              showToast('Generated new palette');
+            }
+          });
+
+          grid.appendChild(btn);
+        });
+      }
+
+      // --- Sync Source Transform UI Helpers ---
+      function clamp(val, min, max) {
+        return Math.min(max, Math.max(min, val));
+      }
+
+      function syncSourceTransformUI() {
+        const rotSlider = document.getElementById('source-rot-slider');
+        const rotVal = document.getElementById('source-rot-val');
+        const oxSlider = document.getElementById('offset-x-slider');
+        const oxVal = document.getElementById('offset-x-val');
+        const oySlider = document.getElementById('offset-y-slider');
+        const oyVal = document.getElementById('offset-y-val');
+
+        rotSlider.value = Math.round(state.sourceRotation);
+        rotVal.textContent = `${Math.round(state.sourceRotation)}°`;
+        const oxPct = Math.round(state.sourceOffsetX * 100);
+        const oyPct = Math.round(state.sourceOffsetY * 100);
+        oxSlider.value = oxPct;
+        oxVal.textContent = `${oxPct}%`;
+        oySlider.value = oyPct;
+        oyVal.textContent = `${oyPct}%`;
+      }
+
+      function setSourceMode(mode) {
+        state.sourceMode = mode;
+        const modeBtns = document.querySelectorAll('.source-mode-btn');
+        modeBtns.forEach((b) => {
+          const active = b.dataset.source === mode;
+          b.className = active
+            ? 'source-mode-btn px-2 py-1.5 rounded-lg text-[10px] font-medium transition-all bg-white/15 text-white shadow-sm'
+            : 'source-mode-btn px-2 py-1.5 rounded-lg text-[10px] font-medium transition-all text-neutral-400 hover:text-white';
+        });
+
+        const isImg = mode === 'image';
+        document.getElementById('image-controls').classList.toggle('hidden', !isImg);
+        document.getElementById('procedural-sliders').classList.toggle('hidden', isImg);
+        document.getElementById('procedural-palette-wrap').classList.toggle('hidden', isImg);
+      }
+
+      function loadImageFile(file) {
+        if (!file || !file.type.startsWith('image/')) {
+          showToast('Please select a valid image file');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onload = () => {
+            customImage = img;
+            customImageName = file.name;
+            const label = document.getElementById('upload-image-label');
+            label.textContent = 'Replace Image';
+            setSourceMode('image');
+            showToast(`Loaded ${file.name.slice(0, 28)}`);
+          };
+          img.onerror = () => showToast('Could not read image');
+          img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+      }
+
+      // --- Bind UI Controls ---
+      function bindControls() {
+        // Source Mode toggle
+        document.querySelectorAll('.source-mode-btn').forEach((btn) => {
+          btn.addEventListener('click', () => setSourceMode(btn.dataset.source));
+        });
+
+        // Reset Source View
+        document.getElementById('reset-source-btn').addEventListener('click', () => {
+          state.sourceOffsetX = 0;
+          state.sourceOffsetY = 0;
+          state.sourceRotation = 0;
+          syncSourceTransformUI();
+          showToast('Source view reset');
+        });
+
+        // Edge Wrapping Mode toggle
+        const edgeBtns = document.querySelectorAll('.edge-mode-btn');
+        edgeBtns.forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.edgeMode = btn.dataset.edge;
+            edgeBtns.forEach((b) => {
+              const active = b.dataset.edge === state.edgeMode;
+              b.className = active
+                ? 'edge-mode-btn px-2 py-1 rounded-lg text-[10px] font-medium transition-all bg-white/15 text-white shadow-sm'
+                : 'edge-mode-btn px-2 py-1 rounded-lg text-[10px] font-medium transition-all text-neutral-400 hover:text-white';
+            });
+          });
+        });
+
+        // Upload Image button & file input
+        const fileInput = document.getElementById('image-file-input');
+        document.getElementById('upload-image-btn').addEventListener('click', () => fileInput.click());
+        fileInput.addEventListener('change', (e) => {
+          if (e.target.files && e.target.files[0]) {
+            loadImageFile(e.target.files[0]);
+            e.target.value = '';
+          }
+        });
+
+        // Window Drag-and-Drop for custom images
+        const dropOverlay = document.getElementById('drop-overlay');
+        let dragDepth = 0;
+        window.addEventListener('dragenter', (e) => {
+          if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) {
+            dragDepth++;
+            dropOverlay.classList.remove('opacity-0');
+            dropOverlay.classList.add('opacity-100');
+          }
+        });
+        window.addEventListener('dragover', (e) => {
+          e.preventDefault();
+        });
+        window.addEventListener('dragleave', () => {
+          dragDepth = Math.max(0, dragDepth - 1);
+          if (dragDepth === 0) {
+            dropOverlay.classList.add('opacity-0');
+            dropOverlay.classList.remove('opacity-100');
+          }
+        });
+        window.addEventListener('drop', (e) => {
+          e.preventDefault();
+          dragDepth = 0;
+          dropOverlay.classList.add('opacity-0');
+          dropOverlay.classList.remove('opacity-100');
+          const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+          if (file) loadImageFile(file);
+        });
+
+        // Source Rotation & Offset sliders
+        document.getElementById('source-rot-slider').addEventListener('input', (e) => {
+          state.sourceRotation = parseFloat(e.target.value);
+          document.getElementById('source-rot-val').textContent = `${Math.round(state.sourceRotation)}°`;
+        });
+        document.getElementById('offset-x-slider').addEventListener('input', (e) => {
+          state.sourceOffsetX = parseFloat(e.target.value) / 100;
+          document.getElementById('offset-x-val').textContent = `${e.target.value}%`;
+        });
+        document.getElementById('offset-y-slider').addEventListener('input', (e) => {
+          state.sourceOffsetY = parseFloat(e.target.value) / 100;
+          document.getElementById('offset-y-val').textContent = `${e.target.value}%`;
+        });
+
+        // Interactive dragging inside the Source Preview thumbnail
+        const previewWrap = document.getElementById('source-preview-wrap');
+        let previewDragging = false;
+        function updateOffsetFromPreview(clientX, clientY) {
+          const rect = previewWrap.getBoundingClientRect();
+          const nx = clamp((clientX - rect.left) / rect.width, 0, 1);
+          const ny = clamp((clientY - rect.top) / rect.height, 0, 1);
+          state.sourceOffsetX = clamp(nx - 0.5, -0.5, 0.5);
+          state.sourceOffsetY = clamp(ny - 0.5, -0.5, 0.5);
+          syncSourceTransformUI();
+        }
+        previewWrap.addEventListener('pointerdown', (e) => {
+          previewDragging = true;
+          previewWrap.setPointerCapture(e.pointerId);
+          updateOffsetFromPreview(e.clientX, e.clientY);
+        });
+        previewWrap.addEventListener('pointermove', (e) => {
+          if (!previewDragging) return;
+          updateOffsetFromPreview(e.clientX, e.clientY);
+        });
+        previewWrap.addEventListener('pointerup', () => { previewDragging = false; });
+        previewWrap.addEventListener('pointercancel', () => { previewDragging = false; });
+
+        // Interactive dragging on main canvas to pan source offset
+        let canvasDragging = false;
+        let lastPanX = 0;
+        let lastPanY = 0;
+        canvas.addEventListener('pointerdown', (e) => {
+          canvasDragging = true;
+          lastPanX = e.clientX;
+          lastPanY = e.clientY;
+          canvas.classList.add('is-panning');
+          canvas.setPointerCapture(e.pointerId);
+        });
+        canvas.addEventListener('pointermove', (e) => {
+          if (!canvasDragging) return;
+          const dx = e.clientX - lastPanX;
+          const dy = e.clientY - lastPanY;
+          lastPanX = e.clientX;
+          lastPanY = e.clientY;
+          const sens = 1 / Math.max(300, Math.min(viewWidth, viewHeight) * 0.9);
+          state.sourceOffsetX = clamp(state.sourceOffsetX - dx * sens, -0.5, 0.5);
+          state.sourceOffsetY = clamp(state.sourceOffsetY - dy * sens, -0.5, 0.5);
+          syncSourceTransformUI();
+        });
+        function stopCanvasPan() {
+          canvasDragging = false;
+          canvas.classList.remove('is-panning');
+        }
+        canvas.addEventListener('pointerup', stopCanvasPan);
+        canvas.addEventListener('pointercancel', stopCanvasPan);
+
+        const segmentsSlider = document.getElementById('segments-slider');
+        const segmentsVal = document.getElementById('segments-val');
+        segmentsSlider.addEventListener('input', (e) => {
+          state.segments = parseInt(e.target.value, 10);
+          segmentsVal.textContent = state.segments;
+        });
+
+        const rotationSlider = document.getElementById('rotation-slider');
+        const rotationVal = document.getElementById('rotation-val');
+        rotationSlider.addEventListener('input', (e) => {
+          state.rotationSpeed = parseFloat(e.target.value);
+          rotationVal.textContent = state.rotationSpeed.toFixed(2) + 'x';
+        });
+
+        const driftSlider = document.getElementById('drift-slider');
+        const driftVal = document.getElementById('drift-val');
+        driftSlider.addEventListener('input', (e) => {
+          state.driftSpeed = parseFloat(e.target.value);
+          driftVal.textContent = state.driftSpeed.toFixed(2) + 'x';
+        });
+
+        const densitySlider = document.getElementById('density-slider');
+        const densityVal = document.getElementById('density-val');
+        densitySlider.addEventListener('input', (e) => {
+          state.shapeCount = parseInt(e.target.value, 10);
+          densityVal.textContent = state.shapeCount;
+          createShapes(state.shapeCount);
+        });
+
+        const shapeScaleSlider = document.getElementById('shape-scale-slider');
+        const shapeScaleVal = document.getElementById('shape-scale-val');
+        shapeScaleSlider.addEventListener('input', (e) => {
+          state.shapeScale = parseFloat(e.target.value);
+          shapeScaleVal.textContent = state.shapeScale.toFixed(2) + 'x';
+        });
+
+        const zoomSlider = document.getElementById('zoom-slider');
+        const zoomVal = document.getElementById('zoom-val');
+        zoomSlider.addEventListener('input', (e) => {
+          state.zoom = parseFloat(e.target.value);
+          zoomVal.textContent = state.zoom.toFixed(2) + 'x';
+        });
+
+        // Pattern Style toggle buttons
+        const styleBtns = document.querySelectorAll('.style-btn');
+        styleBtns.forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.patternStyle = btn.dataset.style;
+            styleBtns.forEach((b) => {
+              const active = b.dataset.style === state.patternStyle;
+              b.className = active
+                ? 'style-btn px-2 py-1.5 rounded-lg text-[10px] font-medium transition-all bg-white/15 text-white shadow-sm'
+                : 'style-btn px-2 py-1.5 rounded-lg text-[10px] font-medium transition-all text-neutral-400 hover:text-white';
+            });
+          });
+        });
+
+        // Play / Pause button
+        const playPauseBtn = document.getElementById('play-pause-btn');
+        playPauseBtn.addEventListener('click', togglePlayPause);
+
+        // Randomize Shapes button
+        document.getElementById('randomize-btn').addEventListener('click', randomizeShapes);
+
+        // Save PNG button
+        document.getElementById('save-btn').addEventListener('click', savePng);
+
+        // Collapse Panel button
+        const collapseBtn = document.getElementById('collapse-btn');
+        const hudBody = document.getElementById('hud-body');
+        const collapseIcon = document.getElementById('collapse-icon');
+        collapseBtn.addEventListener('click', () => {
+          state.isCollapsed = !state.isCollapsed;
+          hudBody.classList.toggle('hidden', state.isCollapsed);
+          collapseIcon.style.transform = state.isCollapsed ? 'rotate(180deg)' : 'rotate(0deg)';
+        });
+
+        // Hide / Show HUD buttons
+        document.getElementById('hide-ui-btn').addEventListener('click', toggleUiVisibility);
+        document.getElementById('show-ui-btn').addEventListener('click', toggleUiVisibility);
+
+        // Keyboard shortcuts: Space (pause), R (randomize), H (toggle UI)
+        window.addEventListener('keydown', (e) => {
+          if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+
+          if (e.code === 'Space') {
+            e.preventDefault();
+            togglePlayPause();
+          } else if (e.key === 'r' || e.key === 'R') {
+            randomizeShapes();
+          } else if (e.key === 'h' || e.key === 'H') {
+            toggleUiVisibility();
+          }
+        });
+      }
+
+      function togglePlayPause() {
+        state.isPlaying = !state.isPlaying;
+        const label = document.getElementById('play-pause-label');
+        const icon = document.getElementById('play-pause-icon');
+        const dot = document.getElementById('status-dot');
+
+        if (state.isPlaying) {
+          label.textContent = 'Pause';
+          icon.innerHTML = '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>';
+          dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400/90 shadow-[0_0_10px_rgba(251,191,36,0.6)]';
+        } else {
+          label.textContent = 'Play';
+          icon.innerHTML = '<polygon points="6 4 20 12 6 20 6 4"/>';
+          dot.className = 'w-2.5 h-2.5 rounded-full bg-neutral-500';
+        }
+      }
+
+      function randomizeShapes() {
+        createShapes();
+        showToast('Shapes randomized');
+      }
+
+      function toggleUiVisibility() {
+        state.isUiHidden = !state.isUiHidden;
+        const panel = document.getElementById('hud-panel');
+        const showBtn = document.getElementById('show-ui-btn');
+
+        if (state.isUiHidden) {
+          panel.classList.add('hud-hidden');
+          showBtn.classList.remove('opacity-0', 'pointer-events-none');
+          showBtn.classList.add('opacity-100');
+        } else {
+          panel.classList.remove('hud-hidden');
+          showBtn.classList.add('opacity-0', 'pointer-events-none');
+          showBtn.classList.remove('opacity-100');
+        }
+      }
+
+      function savePng() {
+        try {
+          const link = document.createElement('a');
+          const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+          link.download = `kaleidoscope-${timestamp}.png`;
+          link.href = canvas.toDataURL('image/png');
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          showToast('Saved PNG frame');
+        } catch (err) {
+          console.error('Export failed:', err);
+          showToast('Could not export image');
+        }
+      }
+
+      // --- Initialize ---
+      window.addEventListener('resize', resizeCanvas);
+      window.onload = function () {
+        resizeCanvas();
+        createShapes();
+        renderPaletteButtons();
+        bindControls();
+        requestAnimationFrame(animate);
+      };
+    })();
+  </script>
+</body>
+</html>
